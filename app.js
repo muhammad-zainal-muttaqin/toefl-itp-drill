@@ -1,4 +1,5 @@
 import { curriculum } from './topics.js';
+import { lessons } from './lessons.js';
 import { items } from './mock-bank.js';
 
 const forms = Object.fromEntries(['A', 'B', 'C'].map(key => [key, items.filter(item => item.set === key)]));
@@ -11,6 +12,7 @@ let data;
 try { data = JSON.parse(localStorage.getItem(storeKey)); } catch { data = null; }
 data ??= { topics: {}, mock: null, results: {} };
 let view = 'home';
+let lessonTopic = null;
 let drill = null;
 let result = null;
 let reviewFilter = 'all';
@@ -32,13 +34,50 @@ function home() {
   const completed = Object.keys(data.topics).length;
   const count = curriculum.reduce((sum, topic) => sum + topic.items.length, 0);
   return `<section class="hero">
-    <div><h1>Drill Grammar<br>TOEFL ITP</h1><p>Latih 12 topik grammar dengan soal berbahasa Inggris dan pembahasan dalam bahasa Indonesia.</p></div>
+    <div><h1>Drill Grammar<br>TOEFL ITP</h1><p>Pelajari aturan dan contoh tiap topik, lalu gunakan drill untuk berlatih membaca struktur kalimat dan menemukan kesalahan.</p></div>
     <section class="mini"><h2>Simulasi Level 1</h2><p>40 soal · 25 menit<br>Structure and Written Expression</p>
     ${button(data.mock ? 'Lanjutkan simulasi' : 'Pilih paket simulasi', 'mock-menu', '', 'primary')}</section>
   </section>
-  <div class="section-head"><h2>Pilih topik</h2><p class="muted">${completed}/12 selesai · ${count} soal drill</p></div>
+  <div class="section-head"><h2>Materi dan drill per topik</h2><p class="muted">${completed}/12 drill selesai · ${count} soal drill</p></div>
   <section class="topics" aria-label="Daftar topik">
-    ${curriculum.map(topic => `<button class="topic" data-action="drill" data-value="${topic.id}"><span class="number" aria-hidden="true">${topic.id}</span><span><strong>${topic.title}</strong><small>${topicStatus(topic)}</small></span></button>`).join('')}
+    ${curriculum.map(topic => `<button class="topic" data-action="lesson" data-value="${topic.id}"><span class="number" aria-hidden="true">${topic.id}</span><span><strong>${topic.title}</strong><small>${topicStatus(topic)}</small></span></button>`).join('')}
+  </section>`;
+}
+
+function lessonView() {
+  const { id, title, english, items: questions } = lessonTopic;
+  const { goal, sections, example, trap } = lessons[id - 1];
+  const [exampleSentence, ...steps] = example;
+  const resume = drill?.topic.id === id;
+  const drillButton = button(resume ? 'Kembali ke drill' : `Mulai drill · ${questions.length} soal`,
+    resume ? 'return-drill' : 'drill', id, 'primary');
+  return `<section class="lesson">
+    <div class="sessionbar">${button('Semua topik', 'home')}</div>
+    <header class="lesson-header">
+      <div><h1>${escapeText(title)}</h1><p class="lesson-english" lang="en">${escapeText(english)}</p></div>
+      <p class="lesson-goal">${escapeText(goal)}</p>
+      ${drillButton}
+    </header>
+    <div class="lesson-grid">
+      <article class="lesson-body" aria-label="Materi">
+        ${sections.map(([heading, explanation, sample]) => `<section class="lesson-rule">
+          <h2>${escapeText(heading)}</h2><p>${escapeText(explanation)}</p>
+          <p class="lesson-example" lang="en">${escapeText(sample)}</p>
+        </section>`).join('')}
+        <section class="worked">
+          <h2>Contoh soal dan cara membacanya</h2>
+          <p class="sentence" lang="en">${escapeText(exampleSentence)}</p>
+          <ol>${steps.map(step => `<li>${escapeText(step)}</li>`).join('')}</ol>
+        </section>
+        <section class="lesson-trap"><h2>Jebakan yang perlu diperiksa</h2><p>${escapeText(trap)}</p></section>
+        <div class="actions lesson-bottom">${drillButton}</div>
+      </article>
+      <aside class="lesson-index" aria-label="Daftar materi">
+        <h2>Topik lain</h2>
+        <ul>${curriculum.map(topic => `<li><button data-action="lesson" data-value="${topic.id}" ${topic.id === id ? 'aria-current="page"' : ''}>
+          <span aria-hidden="true">${topic.id}.</span> ${escapeText(topic.title)}</button></li>`).join('')}</ul>
+      </aside>
+    </div>
   </section>`;
 }
 
@@ -64,6 +103,23 @@ function sentence(question) {
     ? `<span class="segment"><u>${escapeText(question.options[index])}</u><sup>${letters[index]}</sup></span>` : '')).join('');
 }
 
+function questionExplanation(question, selected) {
+  const explanations = question.rationales.map((reason, index) => {
+    const key = index === question.answer;
+    const label = key ? 'Kunci' : question.type === 'error' ? 'Bagian sudah tepat' : 'Tidak cocok';
+    return `<li class="${key ? 'key' : ''}">
+      <strong>${letters[index]}. <span lang="en">${escapeText(question.options[index])}</span></strong>
+      <span class="option-status">${label}${index === selected ? ' · Pilihan Anda' : ''}</span>
+      <p>${escapeText(reason)}</p>
+    </li>`;
+  }).join('');
+  return `<div class="explanation">
+    ${question.analysis ? `<div><h3>${question.type === 'error' ? 'Letak kesalahan' : 'Cara membaca kalimat'}</h3><p>${escapeText(question.analysis)}</p></div>` : ''}
+    <div class="correction"><h3>Kalimat yang benar</h3><p lang="en">${escapeText(question.correction)}</p></div>
+    <div><h3>Alasan setiap pilihan</h3><ol class="option-review" role="list">${explanations}</ol></div>
+  </div>`;
+}
+
 const has = (record, key) => Object.hasOwn(record, key);
 
 function sessionView(isMock) {
@@ -77,10 +133,10 @@ function sessionView(isMock) {
   const directions = q.type === 'completion'
     ? 'Choose the answer that best completes the sentence.'
     : 'Choose the underlined part that must be changed to make the sentence correct.';
-  const feedback = checked ? `<div class="feedback ${selected === q.answer ? '' : 'incorrect'}" tabindex="-1" id="feedback">
-    <p><strong>${selected === q.answer ? 'Benar' : `Jawaban yang tepat ${letters[q.answer]}`}</strong></p>
-    <p>${escapeText(q.explanation)}</p><p><strong>Kalimat yang benar</strong><br><span lang="en">${escapeText(q.correction)}</span></p>
-  </div>` : '';
+  const feedback = checked ? `<section class="feedback ${selected === q.answer ? '' : 'incorrect'}" tabindex="-1" id="feedback" aria-labelledby="feedback-heading">
+    <h2 id="feedback-heading">${selected === q.answer ? `Benar · ${letters[q.answer]}` : `Jawaban yang tepat · ${letters[q.answer]}`}</h2>
+    ${questionExplanation(q, selected)}
+  </section>` : '';
   return `<div class="sessionbar">
     ${button(isMock ? 'Ke daftar paket' : 'Ke daftar topik', isMock ? 'mock-menu' : 'home')}
     <strong>${isMock ? `Simulasi · Paket ${state.form}` : escapeText(state.topic.title)}</strong>
@@ -110,7 +166,7 @@ function sessionView(isMock) {
         return `<button data-action="jump" data-value="${j}" class="${answered ? 'done' : ''} ${marked ? 'flagged' : ''}" ${i === j ? 'aria-current="step"' : ''} aria-label="Soal ${j + 1}, ${answered ? 'sudah terisi' : 'belum terisi'}${marked ? ', ditandai' : ''}">${j + 1}</button>`;
       }).join('')}</div>
       ${isMock ? `<div class="actions">${button(state.flags.includes(i) ? 'Hapus tanda soal' : 'Tandai soal ini','flag')}${button('Kumpulkan', 'finish')}</div>`
-        : `<details class="guide"><summary>Ringkasan aturan</summary><p>${escapeText(state.topic.rule)}</p></details>`}
+        : `<div class="drill-material">${button('Buka materi topik', 'lesson', state.topic.id)}<p>${escapeText(state.topic.rule)}</p></div>`}
     </aside>
   </div>`;
 }
@@ -129,6 +185,7 @@ function resultView() {
   <p class="intro">${summary ? 'Skor latihan mentah' : 'Ringkasan drill'} · Structure ${typeScore('completion')}/${typeTotal('completion')} · Written Expression ${typeScore('error')}/${typeTotal('error')}</p>
   <div class="actions result-controls">
     ${button(mock ? 'Pilih paket' : 'Pilih topik', mock ? 'mock-menu' : 'home')}
+    ${!mock ? button('Baca materi topik', 'lesson', drill.topic.id) : ''}
     ${!mock && incorrect.length ? button('Ulangi soal yang terlewat', 'retry', '', 'primary') : ''}
   </div>
   <section class="panel">
@@ -138,22 +195,20 @@ function resultView() {
       <p class="sentence" lang="en">${sentence(q)}</p>
       <p>Jawaban Anda ${selected === undefined ? 'kosong' : letters[selected] + '. ' + escapeText(q.options[selected])}</p>
       <p><strong>Kunci ${letters[q.answer]}.</strong> <span lang="en">${escapeText(q.options[q.answer])}</span></p>
-      <p>${escapeText(q.type === 'error' && q.rationales ? q.rationales[q.answer] : q.explanation)}</p>
-      <p><strong>Kalimat yang benar</strong><br><span lang="en">${escapeText(q.correction)}</span></p>
-      ${q.rationales ? `<details class="guide"><summary>Alasan untuk tiap pilihan</summary><ol class="rationales" type="A">${q.rationales.map(reason => `<li>${escapeText(reason)}</li>`).join('')}</ol></details>` : ''}
+      ${questionExplanation(q, selected)}
     </details>`).join('') : '<p>Semua jawaban benar.</p>'}
   </section></section>`;
 }
 
 function render(focusSelector) {
   const markup = {
-    home, mock: mockMenu, drill: () => sessionView(false), exam: () => sessionView(true), result: resultView
+    home, lesson: lessonView, mock: mockMenu, drill: () => sessionView(false), exam: () => sessionView(true), result: resultView
   };
   main.innerHTML = markup[view]();
   document.querySelectorAll('nav [data-view]').forEach(element => {
     const active = element.dataset.view === 'mock'
       ? view === 'mock' || view === 'exam' || (view === 'result' && result.mock)
-      : view === 'home' || view === 'drill' || (view === 'result' && !result.mock);
+      : view === 'home' || view === 'lesson' || view === 'drill' || (view === 'result' && !result.mock);
     if (active) element.setAttribute('aria-current', 'page');
     else element.removeAttribute('aria-current');
   });
@@ -228,6 +283,11 @@ document.addEventListener('click', event => {
   switch (action) {
     case 'home': show('home'); break;
     case 'mock-menu': show('mock'); break;
+    case 'lesson':
+      lessonTopic = curriculum[Number(value) - 1];
+      show('lesson');
+      break;
+    case 'return-drill': show('drill'); break;
     case 'drill': beginDrill(curriculum[Number(value) - 1]); break;
     case 'retry': beginDrill(drill.topic, result.questions.filter(line => line.selected !== line.question.answer).map(line => line.question)); break;
     case 'resume': show('exam'); break;
@@ -255,6 +315,7 @@ document.addEventListener('click', event => {
       if (!has(state.drafts, state.index)) break;
       state.answers[state.index] = state.drafts[state.index];
       render('#feedback');
+      main.querySelector('#feedback')?.scrollIntoView({ block: 'nearest' });
       break;
     case 'jump':
       state.index = Number(value);
