@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#18382f">
+  <meta name="description" content="Latih 12 topik tata bahasa Inggris dan simulasikan Structure and Written Expression TOEFL ITP Level 1.">
+  <title>Ruang Structure · Latihan TOEFL ITP</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Lewati ke konten</a>
+  <header class="top">
+    <div class="wrap bar">
+      <button class="brand" data-view="home"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 7v12M4 5v12c3.2-.8 5.8-.15 8 2 2.2-2.15 4.8-2.8 8-2V5c-3.2-.8-5.8-.15-8 2C9.8 4.85 7.2 4.2 4 5Z" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"/></svg></span>Ruang Structure</button>
+      <nav aria-label="Utama">
+        <button data-view="home">Drill</button>
+        <button data-view="mock">Simulasi</button>
+      </nav>
+    </div>
+  </header>
+  <main id="main" class="wrap" tabindex="-1"></main>
+  <footer class="wrap footer">
+    <span>Latihan independen untuk TOEFL ITP®</span>
+    <a href="https://www.ets.org/toefl/itp/test-content.html" target="_blank" rel="noopener noreferrer">Format tes dari ETS</a>
+  </footer>
+  <dialog id="finish-dialog" aria-labelledby="dialog-title">
+    <form method="dialog">
+      <h2 id="dialog-title">Kumpulkan jawaban?</h2>
+      <p id="dialog-description"></p>
+      <div class="actions"><button class="button secondary" value="cancel" autofocus>Kembali ke soal</button><button class="button" value="submit">Kumpulkan</button></div>
+    </form>
+  </dialog>
+</body>
+</html>
