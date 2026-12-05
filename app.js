@@ -34,7 +34,7 @@ function home() {
   const completed = Object.keys(data.topics).length;
   const count = curriculum.reduce((sum, topic) => sum + topic.items.length, 0);
   return `<section class="hero">
-    <div><h1>Drill Grammar<br>TOEFL ITP</h1><p>Pelajari aturan dan contoh tiap topik, lalu gunakan drill untuk berlatih membaca struktur kalimat dan menemukan kesalahan.</p></div>
+    <div><h1>Drill Grammar<br>TOEFL ITP</h1><p>Baca materi grammar per topik, lalu kerjakan soal. Pembahasan menjelaskan cara menemukan jawaban dan kenapa pilihan lain keliru.</p></div>
     <section class="mini"><h2>Simulasi Level 1</h2><p>40 soal · 25 menit<br>Structure and Written Expression</p>
     ${button(data.mock ? 'Lanjutkan simulasi' : 'Pilih paket simulasi', 'mock-menu', '', 'primary')}</section>
   </section>
@@ -55,21 +55,21 @@ function lessonView() {
     <div class="sessionbar">${button('Semua topik', 'home')}</div>
     <header class="lesson-header">
       <div><h1>${escapeText(title)}</h1><p class="lesson-english" lang="en">${escapeText(english)}</p></div>
-      <p class="lesson-goal">${escapeText(goal)}</p>
+      <p class="lesson-goal">${explanationText(goal)}</p>
       ${drillButton}
     </header>
     <div class="lesson-grid">
       <article class="lesson-body" aria-label="Materi">
         ${sections.map(([heading, explanation, sample]) => `<section class="lesson-rule">
-          <h2>${escapeText(heading)}</h2><p>${escapeText(explanation)}</p>
+          <h2>${escapeText(heading)}</h2><p>${explanationText(explanation)}</p>
           <p class="lesson-example" lang="en">${escapeText(sample)}</p>
         </section>`).join('')}
         <section class="worked">
           <h2>Contoh soal dan cara membacanya</h2>
           <p class="sentence" lang="en">${escapeText(exampleSentence)}</p>
-          <ol>${steps.map(step => `<li>${escapeText(step)}</li>`).join('')}</ol>
+          <ol>${steps.map(step => `<li>${explanationText(step)}</li>`).join('')}</ol>
         </section>
-        <section class="lesson-trap"><h2>Jebakan yang perlu diperiksa</h2><p>${escapeText(trap)}</p></section>
+        <section class="lesson-trap"><h2>Kesalahan yang sering muncul</h2><p>${explanationText(trap)}</p></section>
         <div class="actions lesson-bottom">${drillButton}</div>
       </article>
       <aside class="lesson-index" aria-label="Daftar materi">
@@ -97,6 +97,12 @@ function escapeText(value) {
   return String(value).replace(/[&<>"']/g, char => chars[char]);
 }
 
+function explanationText(value) {
+  return value.split('*').map((part, index) =>
+    index % 2 ? `<i lang="en">${escapeText(part)}</i>` : escapeText(part)
+  ).join('');
+}
+
 function sentence(question) {
   if (question.type === 'completion') return escapeText(question.prompt);
   return question.sentenceParts.map((part, index) => escapeText(part) + (index < 4
@@ -106,15 +112,15 @@ function sentence(question) {
 function questionExplanation(question, selected) {
   const explanations = question.rationales.map((reason, index) => {
     const key = index === question.answer;
-    const label = key ? 'Kunci' : question.type === 'error' ? 'Bagian sudah tepat' : 'Tidak cocok';
+    const label = key ? 'Kunci' : question.type === 'error' ? 'Bagian ini sudah benar' : 'Pilihan ini keliru';
     return `<li class="${key ? 'key' : ''}">
       <strong>${letters[index]}. <span lang="en">${escapeText(question.options[index])}</span></strong>
       <span class="option-status">${label}${index === selected ? ' · Pilihan Anda' : ''}</span>
-      <p>${escapeText(reason)}</p>
+      <p>${explanationText(reason)}</p>
     </li>`;
   }).join('');
   return `<div class="explanation">
-    ${question.analysis ? `<div><h3>${question.type === 'error' ? 'Letak kesalahan' : 'Cara membaca kalimat'}</h3><p>${escapeText(question.analysis)}</p></div>` : ''}
+    ${question.analysis ? `<div><h3>${question.type === 'error' ? 'Letak kesalahan' : 'Petunjuk dalam kalimat'}</h3><p>${explanationText(question.analysis)}</p></div>` : ''}
     <div class="correction"><h3>Kalimat yang benar</h3><p lang="en">${escapeText(question.correction)}</p></div>
     <div><h3>Alasan setiap pilihan</h3><ol class="option-review" role="list">${explanations}</ol></div>
   </div>`;
@@ -166,7 +172,7 @@ function sessionView(isMock) {
         return `<button data-action="jump" data-value="${j}" class="${answered ? 'done' : ''} ${marked ? 'flagged' : ''}" ${i === j ? 'aria-current="step"' : ''} aria-label="Soal ${j + 1}, ${answered ? 'sudah terisi' : 'belum terisi'}${marked ? ', ditandai' : ''}">${j + 1}</button>`;
       }).join('')}</div>
       ${isMock ? `<div class="actions">${button(state.flags.includes(i) ? 'Hapus tanda soal' : 'Tandai soal ini','flag')}${button('Kumpulkan', 'finish')}</div>`
-        : `<div class="drill-material">${button('Buka materi topik', 'lesson', state.topic.id)}<p>${escapeText(state.topic.rule)}</p></div>`}
+        : `<div class="drill-material">${button('Buka materi topik', 'lesson', state.topic.id)}<p>${explanationText(state.topic.rule)}</p></div>`}
     </aside>
   </div>`;
 }
@@ -189,7 +195,7 @@ function resultView() {
     ${!mock && incorrect.length ? button('Ulangi soal yang terlewat', 'retry', '', 'primary') : ''}
   </div>
   <section class="panel">
-    <div class="sessionbar"><h2>Pembahasan</h2>${button(reviewFilter === 'all' ? 'Tampilkan salah dan kosong' : 'Tampilkan semua','filter')}</div>
+    <div class="sessionbar"><h2>Pembahasan</h2>${button(reviewFilter === 'all' ? 'Lihat soal yang salah atau kosong' : 'Tampilkan semua','filter')}</div>
     ${rows.length ? rows.map(({ question: q, index, selected }) => `<details class="review">
       <summary>Soal ${index + 1} · ${selected === q.answer ? 'Benar' : selected === undefined ? 'Kosong' : 'Salah'}</summary>
       <p class="sentence" lang="en">${sentence(q)}</p>
