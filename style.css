@@ -172,3 +172,15 @@ dialog p{margin:12px 0 18px}
   .lesson-header .button { grid-column: 1; grid-row: auto; justify-self: start; }
   .option-status { display: block; margin: 2px 0; }
 }
+
+.aside-heading{font-size:1.16rem}
+.unit-material{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
+.unit-material h3{margin:0 0 6px}
+.unit-material .button{margin-top:10px}
+.unit-practice{border-top:1px solid var(--line);margin-top:24px;padding-top:22px}
+.unit-practice .question-head h2{font-size:1.4rem}
+.unit-practice .practice-palette{max-width:300px}
+.unit-practice .direction{margin-top:8px}
+.unit-practice .actions{margin-top:12px}
+#practice-heading,#practice-question{scroll-margin-block:16px}
+@media(max-width:620px){.unit-practice .actions .button{flex:1 1 auto}}

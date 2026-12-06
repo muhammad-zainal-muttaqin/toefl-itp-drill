@@ -1,6 +1,8 @@
 import { curriculum } from './topics.js';
 import { lessons } from './lessons.js';
 import { items } from './mock-bank.js';
+import { units, newPracticeOrders, displayQuestion } from './reinforcement.js';
+import { getUnitProgress, saveUnitProgress, unitStorageFailed } from './unit-progress.js';
 
 const forms = Object.fromEntries(['A', 'B', 'C'].map(key => [key, items.filter(item => item.set === key)]));
 const letters = 'ABCD';
@@ -16,6 +18,7 @@ let lessonTopic = null;
 let drill = null;
 let result = null;
 let reviewFilter = 'all';
+let dialogIntent = null;
 
 function persist() {
   try { localStorage.setItem(storeKey, JSON.stringify(data)); } catch { /* Keep the current session usable. */ }
@@ -26,19 +29,21 @@ function button(label, action, value = '', style = 'secondary', disabled = false
 }
 
 function topicStatus(topic) {
+  const reinforced = topic.items.filter(question => getUnitProgress(question.id).submitted).length;
+  if (reinforced) return `Penguatan ${reinforced}/${topic.items.length} selesai`;
   const status = data.topics[topic.id];
   return status ? `Terbaik ${status.best}/${topic.items.length}` : topic.english;
 }
 
 function home() {
-  const completed = Object.keys(data.topics).length;
-  const count = curriculum.reduce((sum, topic) => sum + topic.items.length, 0);
+  const count = Object.keys(units).length;
+  const practiceCount = Object.values(units).reduce((sum, unit) => sum + unit.questions.length, 0);
   return `<section class="hero">
-    <div><h1>Drill Grammar<br>TOEFL ITP</h1><p>Baca materi grammar per topik, lalu kerjakan soal. Pembahasan menjelaskan cara menemukan jawaban dan kenapa pilihan lain keliru.</p></div>
+    <div><h1>Drill Grammar<br>TOEFL ITP</h1><p>Kerjakan soal utama, baca materi yang muncul setelahnya, lalu uji pemahaman dengan soal penguatan.</p></div>
     <section class="mini"><h2>Simulasi Level 1</h2><p>40 soal · 25 menit<br>Structure and Written Expression</p>
     ${button(data.mock ? 'Lanjutkan simulasi' : 'Pilih paket simulasi', 'mock-menu', '', 'primary')}</section>
   </section>
-  <div class="section-head"><h2>Materi dan drill per topik</h2><p class="muted">${completed}/12 drill selesai · ${count} soal drill</p></div>
+  <div class="section-head"><h2>Materi dan drill per topik</h2><p class="muted">${count} soal utama · ${practiceCount} soal penguatan</p></div>
   <section class="topics" aria-label="Daftar topik">
     ${curriculum.map(topic => `<button class="topic" data-action="lesson" data-value="${topic.id}"><span class="number" aria-hidden="true">${topic.id}</span><span><strong>${topic.title}</strong><small>${topicStatus(topic)}</small></span></button>`).join('')}
   </section>`;
@@ -49,7 +54,8 @@ function lessonView() {
   const { goal, sections, example, trap } = lessons[id - 1];
   const [exampleSentence, ...steps] = example;
   const resume = drill?.topic.id === id;
-  const drillButton = button(resume ? 'Kembali ke drill' : `Mulai drill · ${questions.length} soal`,
+  const started = questions.some(q => getUnitProgress(q.id).selected !== undefined);
+  const drillButton = button(resume ? 'Kembali ke drill' : started ? 'Lanjutkan drill' : `Mulai drill · ${questions.length} soal utama`,
     resume ? 'return-drill' : 'drill', id, 'primary');
   return `<section class="lesson">
     <div class="sessionbar">${button('Semua topik', 'home')}</div>
@@ -126,53 +132,122 @@ function questionExplanation(question, selected) {
   </div>`;
 }
 
-const has = (record, key) => Object.hasOwn(record, key);
-
-function sessionView(isMock) {
-  const state = isMock ? data.mock : drill;
-  const questions = isMock ? forms[state.form] : state.items;
-  const i = state.index;
-  const q = questions[i];
-  const checked = !isMock && has(state.answers, i);
-  const selected = isMock || checked ? state.answers[i] : state.drafts[i];
-  const title = q.type === 'completion' ? 'Structure' : 'Written Expression';
-  const directions = q.type === 'completion'
+function questionControls(question, selected, action, checked = false) {
+  const paired = question.type === 'completion' && question.prompt.split('___').length > 2;
+  const directions = paired ? 'Choose the pair that best completes the two blanks, in order.' : question.type === 'completion'
     ? 'Choose the answer that best completes the sentence.'
     : 'Choose the underlined part that must be changed to make the sentence correct.';
-  const feedback = checked ? `<section class="feedback ${selected === q.answer ? '' : 'incorrect'}" tabindex="-1" id="feedback" aria-labelledby="feedback-heading">
-    <h2 id="feedback-heading">${selected === q.answer ? `Benar · ${letters[q.answer]}` : `Jawaban yang tepat · ${letters[q.answer]}`}</h2>
-    ${questionExplanation(q, selected)}
-  </section>` : '';
+  return `<p class="direction" lang="en">${directions}</p>
+    <p class="sentence" lang="en">${sentence(question)}</p>
+    <div class="choices" role="group" aria-label="Pilihan jawaban">
+      ${question.options.map((choice, i) => {
+        const state = checked && i === question.answer ? 'correct' : i === selected ? (checked ? 'incorrect' : 'active') : '';
+        return `<button data-action="${action}" data-value="${i}" lang="en" aria-pressed="${i === selected}" class="choice ${state}" ${checked ? 'disabled' : ''}><span class="letter">${letters[i]}</span>${escapeText(choice)}</button>`;
+      }).join('')}
+    </div>`;
+}
+
+function reinforcementView(unit, progress) {
+  const { questions } = unit;
+  const index = progress.index;
+  const original = questions[index];
+  const question = displayQuestion(original, progress.orders?.[original.id]);
+  const selected = progress.practice[original.id];
+  const answered = Object.keys(progress.practice).length;
+  const score = questions.filter(item => {
+    const displayed = displayQuestion(item, progress.orders?.[item.id]);
+    return progress.practice[item.id] === displayed.answer;
+  }).length;
+  return `<section class="unit-practice" aria-labelledby="practice-heading">
+    <div class="question-head"><h2 id="practice-heading" tabindex="-1">Soal penguatan</h2><span>${progress.submitted ? `${score}/${questions.length} benar` : `${answered}/${questions.length} dijawab`}</span></div>
+    <div class="palette practice-palette">
+      ${questions.map((item, i) => `<button data-action="practice-jump" data-value="${i}" class="${Object.hasOwn(progress.practice, item.id) ? 'done' : ''}" ${index === i ? 'aria-current="step"' : ''} aria-label="Penguatan ${i + 1}, ${Object.hasOwn(progress.practice, item.id) ? 'sudah dijawab' : 'belum dijawab'}">${i + 1}</button>`).join('')}
+    </div>
+    <h3 id="practice-question" tabindex="-1">${index + 1} dari ${questions.length} · <span lang="en">${question.type === 'completion' ? 'Structure' : 'Written Expression'}</span></h3>
+    ${questionControls(question, selected, 'practice-choice', progress.submitted)}
+    ${progress.submitted ? `<div class="feedback ${selected === question.answer ? '' : 'incorrect'}">
+      <h3>${selected === question.answer ? 'Benar' : selected === undefined ? 'Dilewati' : `Jawaban yang tepat · ${letters[question.answer]}`}</h3>
+      ${questionExplanation(question, selected)}
+    </div>` : ''}
+    <div class="actions">
+      ${button('Penguatan sebelumnya', 'practice-jump', index - 1, 'secondary', index === 0)}
+      ${index + 1 < questions.length ? button('Penguatan berikutnya', 'practice-jump', index + 1) : ''}
+      ${!progress.submitted ? button('Kumpulkan penguatan', 'practice-submit', '', 'primary', !answered) : ''}
+    </div>
+  </section>`;
+}
+
+function drillView() {
+  const { topic, index } = drill;
+  const q = topic.items[index];
+  const progress = getUnitProgress(q.id);
+  const lesson = units[q.id];
+  const checkedCount = topic.items.filter(item => getUnitProgress(item.id).checked).length;
   return `<div class="sessionbar">
-    ${button(isMock ? 'Ke daftar paket' : 'Ke daftar topik', isMock ? 'mock-menu' : 'home')}
-    <strong>${isMock ? `Simulasi · Paket ${state.form}` : escapeText(state.topic.title)}</strong>
-    ${isMock ? '<span class="timer" role="timer" aria-label="Waktu tersisa"></span>' : ''}
+    ${button('Ke daftar topik', 'home')}
+    <strong>${escapeText(topic.title)}</strong>
+    ${button('Reset jawaban soal ini', 'unit-reset', '', 'secondary', progress.selected === undefined)}
+  </div>
+  <div class="exam">
+    <section class="panel">
+      <div class="question-head"><h1 id="question-heading" tabindex="-1">Soal ${index + 1} dari ${topic.items.length}</h1><span lang="en">${q.type === 'completion' ? 'Structure' : 'Written Expression'}</span></div>
+      ${questionControls(q, progress.selected, 'drill-choice', progress.checked)}
+      ${progress.checked ? `<section class="feedback ${progress.selected === q.answer ? '' : 'incorrect'}" tabindex="-1" id="feedback" aria-labelledby="feedback-heading">
+        <h2 id="feedback-heading">${progress.selected === q.answer ? 'Benar' : `Jawaban yang tepat · ${letters[q.answer]}`}</h2>
+        <div class="unit-material"><h3>${escapeText(lesson.title)}</h3><p>${explanationText(lesson.rule)}</p>
+          ${button('Ke soal penguatan', 'go-practice')}
+        </div>
+        ${questionExplanation(q, progress.selected)}
+      </section>
+      ${reinforcementView(lesson, progress)}` : button('Periksa jawaban', 'check', '', 'primary', progress.selected === undefined)}
+      <div class="actions split">
+        ${button('Soal utama sebelumnya', 'jump', index - 1, 'secondary', index === 0)}
+        ${index + 1 < topic.items.length ? button('Soal utama berikutnya', 'jump', index + 1) : button('Lihat hasil topik', 'finish', '', 'primary')}
+      </div>
+    </section>
+    <aside class="panel">
+      <h2 class="aside-heading">Soal utama</h2>
+      <p class="legend">${checkedCount}/${topic.items.length} diperiksa</p>
+      <div class="palette">${topic.items.map((item, i) => {
+        const state = getUnitProgress(item.id);
+        const status = state.submitted ? 'penguatan selesai' : state.checked ? 'sudah diperiksa' : state.selected !== undefined ? 'jawaban tersimpan' : 'belum dijawab';
+        return `<button data-action="jump" data-value="${i}" class="${state.checked ? 'done' : ''}" ${index === i ? 'aria-current="step"' : ''} aria-label="Soal utama ${i + 1}, ${status}">${i + 1}</button>`;
+      }).join('')}</div>
+      ${button('Buka materi topik', 'lesson', topic.id)}
+      ${unitStorageFailed() ? '<p class="legend" role="status">Browser tidak dapat menyimpan jawaban. Biarkan halaman terbuka agar jawaban sesi ini tetap ada.</p>' : ''}
+    </aside>
+  </div>`;
+}
+
+function examView() {
+  const state = data.mock;
+  const questions = forms[state.form];
+  const i = state.index;
+  const q = questions[i];
+  const title = q.type === 'completion' ? 'Structure' : 'Written Expression';
+  return `<div class="sessionbar">
+    ${button('Ke daftar paket', 'mock-menu')}
+    <strong>Simulasi · Paket ${state.form}</strong>
+    <span class="timer" role="timer" aria-label="Waktu tersisa"></span>
   </div>
   <div class="exam">
     <section class="panel">
       <div class="question-head"><h1 id="question-heading" tabindex="-1" lang="en">${title}</h1><span>Soal ${i + 1} dari ${questions.length}</span></div>
-      <p class="direction" lang="en">${directions}</p>
-      <p class="sentence" lang="en">${sentence(q)}</p>
-      <div class="choices" role="group" aria-label="Pilihan jawaban">
-        ${q.options.map((choice, j) => `<button data-action="choice" data-value="${j}" lang="en" aria-pressed="${j === selected}" class="choice ${checked && j === q.answer ? 'correct' : checked && j === selected ? 'incorrect' : j === selected ? 'active' : ''}" ${checked ? 'disabled' : ''}><span class="letter">${letters[j]}</span>${escapeText(choice)}</button>`).join('')}
-      </div>
-      ${feedback}
-      ${!isMock && !checked ? button('Periksa jawaban', 'check', '', 'primary', selected === undefined) : ''}
+      ${questionControls(q, state.answers[i], 'choice')}
       <div class="actions split">
         ${button('Sebelumnya', 'jump', i - 1, 'secondary', i === 0)}
-        ${i + 1 < questions.length ? button('Berikutnya', 'jump', i + 1) : button(isMock ? 'Kumpulkan' : 'Lihat hasil', 'finish', '', 'primary')}
+        ${i + 1 < questions.length ? button('Berikutnya', 'jump', i + 1) : button('Kumpulkan', 'finish', '', 'primary')}
       </div>
     </section>
     <aside class="panel">
       <h3>Lembar jawaban</h3>
-      <p class="legend">${Object.keys(state.answers).length}/${questions.length} ${isMock ? 'dijawab' : 'diperiksa'}</p>
+      <p class="legend">${Object.keys(state.answers).length}/${questions.length} dijawab</p>
       <div class="palette">${questions.map((_, j) => {
-        const answered = has(state.answers, j);
-        const marked = isMock && state.flags.includes(j);
+        const answered = Object.hasOwn(state.answers, j);
+        const marked = state.flags.includes(j);
         return `<button data-action="jump" data-value="${j}" class="${answered ? 'done' : ''} ${marked ? 'flagged' : ''}" ${i === j ? 'aria-current="step"' : ''} aria-label="Soal ${j + 1}, ${answered ? 'sudah terisi' : 'belum terisi'}${marked ? ', ditandai' : ''}">${j + 1}</button>`;
       }).join('')}</div>
-      ${isMock ? `<div class="actions">${button(state.flags.includes(i) ? 'Hapus tanda soal' : 'Tandai soal ini','flag')}${button('Kumpulkan', 'finish')}</div>`
-        : `<div class="drill-material">${button('Buka materi topik', 'lesson', state.topic.id)}<p>${explanationText(state.topic.rule)}</p></div>`}
+      <div class="actions">${button(state.flags.includes(i) ? 'Hapus tanda soal' : 'Tandai soal ini','flag')}${button('Kumpulkan', 'finish')}</div>
     </aside>
   </div>`;
 }
@@ -185,14 +260,16 @@ function resultView() {
   const typeTotal = type => questions.filter(({ question }) => question.type === type).length;
   const typeScore = type => questions.filter(({ question, selected }) => question.type === type && question.answer === selected).length;
   const rows = reviewFilter === 'all' ? questions : incorrect;
+  const practiced = mock ? 0 : questions.filter(({ question }) => getUnitProgress(question.id).submitted).length;
   return `<section class="narrow"><h1>${heading}</h1>
   <p class="result-line"><strong>${score}/${questions.length} benar</strong> · ${incorrect.length - empty} salah · ${empty} kosong</p>
   ${expired ? '<p>Waktu habis. Jawaban yang tersimpan sudah dinilai.</p>' : ''}
-  <p class="intro">${summary ? 'Skor latihan mentah' : 'Ringkasan drill'} · Structure ${typeScore('completion')}/${typeTotal('completion')} · Written Expression ${typeScore('error')}/${typeTotal('error')}</p>
+  <p class="intro">${summary ? 'Skor latihan mentah' : 'Ringkasan drill'} · Structure ${typeScore('completion')}/${typeTotal('completion')} · Written Expression ${typeScore('error')}/${typeTotal('error')}${mock ? '' : ` · Penguatan selesai ${practiced}/${questions.length} unit`}</p>
   <div class="actions result-controls">
     ${button(mock ? 'Pilih paket' : 'Pilih topik', mock ? 'mock-menu' : 'home')}
     ${!mock ? button('Baca materi topik', 'lesson', drill.topic.id) : ''}
-    ${!mock && incorrect.length ? button('Ulangi soal yang terlewat', 'retry', '', 'primary') : ''}
+    ${!mock && incorrect.length ? button('Buka soal yang perlu ditinjau', 'jump-review', incorrect[0].index, 'primary') : ''}
+    ${!mock ? button('Kembali ke drill', 'return-drill') : ''}
   </div>
   <section class="panel">
     <div class="sessionbar"><h2>Pembahasan</h2>${button(reviewFilter === 'all' ? 'Lihat soal yang salah atau kosong' : 'Tampilkan semua','filter')}</div>
@@ -208,7 +285,7 @@ function resultView() {
 
 function render(focusSelector) {
   const markup = {
-    home, lesson: lessonView, mock: mockMenu, drill: () => sessionView(false), exam: () => sessionView(true), result: resultView
+    home, lesson: lessonView, mock: mockMenu, drill: drillView, exam: examView, result: resultView
   };
   main.innerHTML = markup[view]();
   document.querySelectorAll('nav [data-view]').forEach(element => {
@@ -224,44 +301,84 @@ function render(focusSelector) {
 
 function show(next) {
   view = next;
+  const url = new URL(location.href);
+  if (view === 'drill') {
+    url.searchParams.set('topik', drill.topic.id);
+    url.searchParams.set('soal', drill.index + 1);
+  } else {
+    url.searchParams.delete('topik');
+    url.searchParams.delete('soal');
+  }
+  if (url.href !== location.href) history.replaceState(null, '', url);
   render();
   main.focus({ preventScroll: true });
   window.scrollTo(0, 0);
 }
 
-function beginDrill(topic, questions = topic.items) {
-  drill = { topic, items: questions, answers: {}, drafts: {}, index: 0 };
+function beginDrill(topic, index) {
+  const next = topic.items.findIndex(item => !getUnitProgress(item.id).submitted);
+  drill = { topic, index: index ?? Math.max(0, next) };
   show('drill');
 }
 
 function finish(isMock, expired = false) {
-  const active = isMock ? data.mock : drill;
-  if (!active) return;
-  const questions = (isMock ? forms[active.form] : active.items).map((question, index) =>
-    ({ question, index, selected: active.answers[index] }));
+  if (isMock && !data.mock) return;
+  const form = data.mock?.form;
+  const questions = (isMock ? forms[form] : drill.topic.items).map((question, index) => {
+    const unit = isMock ? null : getUnitProgress(question.id);
+    return { question, index, selected: isMock ? data.mock.answers[index] : unit.checked ? unit.selected : undefined };
+  });
   const score = questions.filter(line => line.selected === line.question.answer).length;
   if (isMock) {
-    data.results[active.form] = { score, answers: active.answers, expired };
+    data.results[form] = { score, answers: data.mock.answers, expired };
     data.mock = null;
-  } else if (active.items.length === active.topic.items.length) {
-    const old = data.topics[active.topic.id]?.best ?? 0;
-    data.topics[active.topic.id] = { best: Math.max(old, score) };
+  } else if (questions.every(line => line.selected !== undefined)) {
+    const old = data.topics[drill.topic.id]?.best ?? 0;
+    data.topics[drill.topic.id] = { best: Math.max(old, score) };
   }
   persist();
   result = {
     questions, mock: isMock, expired, summary: isMock,
-    heading: isMock ? `Hasil Paket ${active.form}` : `Hasil Drill ${active.topic.title}`,
+    heading: isMock ? `Hasil Paket ${form}` : `Hasil Drill ${drill.topic.title}`,
   };
   reviewFilter = 'all';
   show('result');
+}
+
+function updateUnit(change, focusSelector, scroll = false) {
+  const q = drill.topic.items[drill.index];
+  const progress = getUnitProgress(q.id);
+  const next = change(progress, units[q.id]);
+  if (next === false) return;
+  saveUnitProgress(q.id, next);
+  render(focusSelector);
+  if (scroll) main.querySelector(focusSelector)?.scrollIntoView({ block: 'nearest' });
+}
+
+function confirmAction(intent, title, description, label) {
+  dialogIntent = intent;
+  dialog.returnValue = '';
+  dialog.querySelector('#dialog-title').textContent = title;
+  dialog.querySelector('#dialog-description').textContent = description;
+  dialog.querySelector('[value="submit"]').textContent = label;
+  dialog.showModal();
 }
 
 function updateTimer() {
   if (!data.mock) return;
   const seconds = Math.max(0, Math.ceil((data.mock.deadline - Date.now()) / 1000));
   if (!seconds) {
-    if (dialog.open) dialog.close('cancel');
-    finish(true, true);
+    if (view === 'exam') {
+      if (dialog.open) dialog.close('cancel');
+      finish(true, true);
+    } else {
+      const { form, answers } = data.mock;
+      const score = forms[form].filter((q, index) => answers[index] === q.answer).length;
+      data.results[form] = { score, answers, expired: true };
+      data.mock = null;
+      persist();
+      if (view === 'mock' || view === 'home') render();
+    }
     return;
   }
   const timer = main.querySelector('.timer');
@@ -272,8 +389,20 @@ function updateTimer() {
 }
 
 setInterval(updateTimer, 250);
-dialog.addEventListener('close', () => {
-  if (dialog.returnValue === 'submit') finish(view === 'exam');
+dialog.querySelector('form').addEventListener('submit', event => {
+  event.preventDefault();
+  const intent = dialogIntent;
+  dialogIntent = null;
+  const choice = event.submitter?.value ?? 'cancel';
+  dialog.close(choice);
+  if (choice !== 'submit') return;
+  if (intent === 'reset' && view === 'drill') {
+    updateUnit(() => null, '#question-heading', true);
+  } else if (intent === 'practice' && view === 'drill') {
+    updateUnit(progress => ({ ...progress, index: 0, submitted: true }), '#practice-heading', true);
+  } else if (intent === 'finish') {
+    finish(view === 'exam');
+  }
 });
 
 document.addEventListener('click', event => {
@@ -295,7 +424,46 @@ document.addEventListener('click', event => {
       break;
     case 'return-drill': show('drill'); break;
     case 'drill': beginDrill(curriculum[Number(value) - 1]); break;
-    case 'retry': beginDrill(drill.topic, result.questions.filter(line => line.selected !== line.question.answer).map(line => line.question)); break;
+    case 'jump-review': beginDrill(drill.topic, Number(value)); break;
+    case 'drill-choice':
+      updateUnit(progress => progress.checked ? false : { ...progress, selected: Number(value) },
+        `[data-action="drill-choice"][data-value="${value}"]`);
+      break;
+    case 'go-practice': {
+      const heading = main.querySelector('#practice-heading');
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView({ block: 'start' });
+      break;
+    }
+    case 'practice-choice':
+      updateUnit((progress, unit) => {
+        if (!progress.checked || progress.submitted) return false;
+        const item = unit.questions[progress.index];
+        return { ...progress, practice: { ...progress.practice, [item.id]: Number(value) } };
+      }, `[data-action="practice-choice"][data-value="${value}"]`);
+      break;
+    case 'practice-jump':
+      updateUnit((progress, unit) => {
+        const index = Number(value);
+        if (!progress.checked || !unit.questions[index]) return false;
+        return { ...progress, index };
+      }, '#practice-question', true);
+      break;
+    case 'practice-submit': {
+      const q = drill.topic.items[drill.index];
+      const progress = getUnitProgress(q.id);
+      const remaining = units[q.id].questions.length - Object.keys(progress.practice).length;
+      if (!progress.checked || progress.submitted) break;
+      if (!remaining) {
+        updateUnit(state => ({ ...state, index: 0, submitted: true }), '#practice-heading', true);
+        break;
+      }
+      confirmAction('practice', 'Kumpulkan penguatan?', `${remaining} soal masih kosong. Setelah dikumpulkan, pembahasan akan terbuka.`, 'Kumpulkan');
+      break;
+    }
+    case 'unit-reset':
+      confirmAction('reset', 'Reset jawaban soal ini?', `Jawaban Soal ${drill.index + 1} dan soal penguatannya akan dihapus.`, 'Reset jawaban');
+      break;
     case 'resume': show('exam'); break;
     case 'view-result': {
       const saved = data.results[value];
@@ -313,19 +481,22 @@ document.addEventListener('click', event => {
       show('exam');
       break;
     case 'choice':
-      (isMock ? state.answers : state.drafts)[state.index] = Number(value);
-      if (isMock) persist();
+      state.answers[state.index] = Number(value);
+      persist();
       render(`[data-action="choice"][data-value="${value}"]`);
       break;
     case 'check':
-      if (!has(state.drafts, state.index)) break;
-      state.answers[state.index] = state.drafts[state.index];
-      render('#feedback');
-      main.querySelector('#feedback')?.scrollIntoView({ block: 'nearest' });
+      updateUnit((progress, unit) => progress.checked || progress.selected === undefined ? false : {
+        ...progress, checked: true, orders: newPracticeOrders(unit),
+      }, '#feedback', true);
       break;
     case 'jump':
       state.index = Number(value);
-      if (isMock) persist();
+      if (!isMock) {
+        show('drill');
+        break;
+      }
+      persist();
       render('#question-heading');
       main.querySelector('#question-heading')?.scrollIntoView({ block: 'nearest' });
       break;
@@ -334,14 +505,16 @@ document.addEventListener('click', event => {
       persist();
       render('[data-action="flag"]');
       break;
-    case 'finish': {
-      const num = (isMock ? forms[state.form] : state.items).length - Object.keys(state.answers).length;
-      if (!isMock && !num) { finish(false); break; }
-      dialog.returnValue = '';
-      dialog.querySelector('#dialog-description').textContent = num ? `${num} soal belum ${isMock ? 'dijawab' : 'diperiksa'} dan akan dinilai kosong.` : 'Semua soal sudah dijawab.';
-      dialog.showModal();
+    case 'finish':
+      if (!isMock) {
+        finish(false);
+        break;
+      }
+      {
+        const num = forms[state.form].length - Object.keys(state.answers).length;
+        confirmAction('finish', 'Kumpulkan jawaban?', num ? `${num} soal belum dijawab dan akan dinilai kosong.` : 'Semua soal sudah dijawab.', 'Kumpulkan');
+      }
       break;
-    }
     case 'filter':
       reviewFilter = reviewFilter === 'all' ? 'incorrect' : 'all';
       render('[data-action="filter"]');
@@ -349,5 +522,9 @@ document.addEventListener('click', event => {
   }
 });
 
-if (data.mock) show('exam');
+const route = new URLSearchParams(location.search);
+const savedTopic = curriculum.find(topic => topic.id === Number(route.get('topik')));
+const savedIndex = Number(route.get('soal')) - 1;
+if (savedTopic?.items[savedIndex]) beginDrill(savedTopic, savedIndex);
+else if (data.mock) show('exam');
 else render();
